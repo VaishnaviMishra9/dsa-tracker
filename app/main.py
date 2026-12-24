@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from . import models, schemas
+from . import models, schemas, security
 from .database import engine, get_db
 
 models.Base.metadata.create_all(bind=engine)
@@ -42,3 +42,19 @@ def delete_problem(problem_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Problem not found")
     db.delete(problem)
     db.commit()
+@app.post("/signup", response_model=schemas.UserOut, status_code=201)
+def signup(data: schemas.UserCreate, db: Session = Depends(get_db)):
+    email = data.email.lower()
+
+    existing = db.query(models.User).filter(models.User.email == email).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    user = models.User(
+        email=email,
+        hashed_password=security.hash_password(data.password),
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
