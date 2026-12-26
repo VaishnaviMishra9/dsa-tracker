@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 
 from . import models, schemas, security
 from .database import engine, get_db
@@ -8,6 +8,41 @@ from .database import engine, get_db
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="DSA Tracker")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+
+
+def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> models.User:
+    user_id = security.decode_access_token(token)
+    if user_id is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    user = db.get(models.User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def get_user_problem_or_404(
+    db: Session, problem_id: int, user_id: int
+) -> models.Problem:
+    problem = (
+        db.query(models.Problem)
+        .filter(models.Problem.id == problem_id, models.Problem.user_id == user_id)
+        .first()
+    )
+    if not problem:
+        raise HTTPException(status_code=404, detail="Problem not found")
+    return problem
 
 
 @app.get("/health")
@@ -15,34 +50,6 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/problems", response_model=schemas.ProblemOut, status_code=201)
-def create_problem(data: schemas.ProblemCreate, db: Session = Depends(get_db)):
-    problem = models.Problem(**data.model_dump())
-    db.add(problem)
-    db.commit()
-    db.refresh(problem)
-    return problem
-
-
-@app.get("/problems", response_model=list[schemas.ProblemOut])
-def list_problems(db: Session = Depends(get_db)):
-    return db.query(models.Problem).all()
-
-
-@app.get("/problems/{problem_id}", response_model=schemas.ProblemOut)
-def get_problem(problem_id: int, db: Session = Depends(get_db)):
-    problem = db.get(models.Problem, problem_id)
-    if not problem:
-        raise HTTPException(status_code=404, detail="Problem not found")
-    return problem
-
-@app.delete("/problems/{problem_id}", status_code=204)
-def delete_problem(problem_id: int, db: Session = Depends(get_db)):
-    problem = db.get(models.Problem, problem_id)
-    if not problem:
-        raise HTTPException(status_code=404, detail="Problem not found")
-    db.delete(problem)
-    db.commit()
 @app.post("/signup", response_model=schemas.UserOut, status_code=201)
 def signup(data: schemas.UserCreate, db: Session = Depends(get_db)):
     email = data.email.lower()
@@ -59,6 +66,8 @@ def signup(data: schemas.UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
     return user
+
+
 @app.post("/login", response_model=schemas.Token)
 def login(
     form: OAuth2PasswordRequestForm = Depends(),
@@ -77,3 +86,54 @@ def login(
         )
     token = security.create_access_token(user.id)
     return {"access_token": token, "token_type": "bearer"}
+
+
+@app.get("/me", response_model=schemas.UserOut)
+def read_me(current_user: models.User = Depends(get_current_user)):
+    return current_user
+
+
+@app.post("/problems", response_model=schemas.ProblemOut, status_code=201)
+def create_problem(
+    data: schemas.ProblemCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    problem = models.Problem(**data.model_dump(), user_id=current_user.id)
+    db.add(problem)
+    db.commit()
+    db.refresh(problem)
+    return problem
+
+
+@app.get("/problems", response_model=list[schemas.ProblemOut])
+def list_problems(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    return (
+        db.query(models.Problem)
+        .filter(models.Problem.user_id == current_user.id)
+        .order_by(models.Problem.id)
+        .all()
+    )
+
+
+@app.get("/problems/{problem_id}", response_model=schemas.ProblemOut)
+def get_problem(
+    problem_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    return get_user_problem_or_404(db, problem_id, current_user.id)
+
+
+@app.delete("/problems/{problem_id}", status_code=204)
+def delete_problem(
+    problem_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    problem = get_user_problem_or_404(db, problem_id, current_user.id)
+    db.delete(problem)
+    db.commit()
