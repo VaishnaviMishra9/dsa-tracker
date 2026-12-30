@@ -102,7 +102,11 @@ def create_problem(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
-    problem = models.Problem(**data.model_dump(), user_id=current_user.id)
+    problem = models.Problem(
+    **data.model_dump(),
+    user_id=current_user.id,
+    next_review=date.today() + timedelta(days=scheduler.interval_for(0)),
+)
     db.add(problem)
     db.commit()
     db.refresh(problem)
@@ -120,7 +124,22 @@ def list_problems(
         .order_by(models.Problem.id)
         .all()
     )
-
+@app.get("/problems/today", response_model=list[schemas.ProblemOut])
+def problems_due_today(
+    as_of: date | None = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    check_date = as_of or date.today()
+    return (
+        db.query(models.Problem)
+        .filter(
+            models.Problem.user_id == current_user.id,
+            models.Problem.next_review <= check_date,
+        )
+        .order_by(models.Problem.next_review, models.Problem.id)
+        .all()
+    )
 
 @app.get("/problems/{problem_id}", response_model=schemas.ProblemOut)
 def get_problem(
