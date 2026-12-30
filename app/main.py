@@ -1,6 +1,9 @@
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from datetime import date, timedelta
+
+from . import models, schemas, security, scheduler
 
 from . import models, schemas, security
 from .database import engine, get_db
@@ -137,3 +140,17 @@ def delete_problem(
     problem = get_user_problem_or_404(db, problem_id, current_user.id)
     db.delete(problem)
     db.commit()
+@app.post("/problems/{problem_id}/review", response_model=schemas.ProblemOut)
+def review_problem(
+    problem_id: int,
+    data: schemas.ReviewRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    problem = get_user_problem_or_404(db, problem_id, current_user.id)
+    problem.review_count, problem.next_review = scheduler.calculate_next_review(
+        problem.review_count, data.result
+    )
+    db.commit()
+    db.refresh(problem)
+    return problem

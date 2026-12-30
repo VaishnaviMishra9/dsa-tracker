@@ -1,5 +1,6 @@
 from datetime import date
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from typing import Literal
 
 
 class ProblemCreate(BaseModel):
@@ -31,3 +32,5 @@ class UserOut(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str
+class ReviewRequest(BaseModel):
+    result: Literal["forgot", "hard", "good"]
